@@ -1,0 +1,265 @@
+{% extends "base.html" %}
+
+{% block title %}Users - Scalekit SCIM Example{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="header-section">
+        <div>
+            <h1>Users Directory</h1>
+            <p class="subtitle">Manage and view users synchronized via SCIM</p>
+        </div>
+        <button id="syncButton" class="sync-button">
+            <span class="sync-icon">🔄</span>
+            <span class="sync-text">Sync Users from Scalekit</span>
+        </button>
+    </div>
+
+    <div class="org-info">
+        <strong>Organization ID:</strong> {{ org_id }}
+    </div>
+
+    <div id="syncMessage" class="sync-message" style="display: none;"></div>
+
+    {% if users %}
+    <table>
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Username</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Created At</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for user_id, user in users.items() %}
+            <tr>
+                <td>
+                    {% if user.first_name or user.last_name %}
+                        {{ user.first_name }} {{ user.last_name }}
+                    {% else %}
+                        -
+                    {% endif %}
+                </td>
+                <td>{{ user.email }}</td>
+                <td>{{ user.username }}</td>
+                <td>
+                    <span class="role-badge">{{ user.role }}</span>
+                </td>
+                <td>
+                    {% if user.active %}
+                        <span class="status-badge status-active">Active</span>
+                    {% else %}
+                        <span class="status-badge status-inactive">Inactive</span>
+                    {% endif %}
+                </td>
+                <td>{{ user.created_at[:10] }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">
+        <div class="empty-state-icon">👥</div>
+        <h3>No users found</h3>
+        <p>Users will appear here once they are provisioned via SCIM.</p>
+        <p>Configure SCIM in the <a href="{{ url_for('scim_settings') }}">SCIM Settings</a> page.</p>
+    </div>
+    {% endif %}
+</div>
+
+<div class="card">
+    <h2 style="font-size: 20px; margin-bottom: 10px;">About SCIM Integration</h2>
+    <p style="color: #666; line-height: 1.8;">
+        This application automatically syncs users from your identity provider through Scalekit's SCIM implementation.
+        When users are created, updated, or deleted in your IdP, webhooks are sent to this application to keep the
+        local user directory in sync.
+    </p>
+</div>
+{% endblock %}
+
+{% block extra_styles %}
+<style>
+    .header-section {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: 20px;
+        gap: 20px;
+    }
+
+    .sync-button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 24px;
+        background-color: #4f46e5;
+        color: white;
+        border: none;
+        border-radius: 6px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s;
+        white-space: nowrap;
+    }
+
+    .sync-button:hover:not(:disabled) {
+        background-color: #4338ca;
+        transform: translateY(-1px);
+        box-shadow: 0 4px 6px rgba(79, 70, 229, 0.3);
+    }
+
+    .sync-button:active:not(:disabled) {
+        transform: translateY(0);
+    }
+
+    .sync-button:disabled {
+        background-color: #9ca3af;
+        cursor: not-allowed;
+        opacity: 0.6;
+    }
+
+    .sync-icon {
+        font-size: 16px;
+        display: inline-block;
+        transition: transform 0.3s;
+    }
+
+    .sync-button.syncing .sync-icon {
+        animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+        from {
+            transform: rotate(0deg);
+        }
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    .sync-message {
+        padding: 12px 16px;
+        border-radius: 6px;
+        margin-bottom: 20px;
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .sync-message.success {
+        background-color: #d1fae5;
+        border: 1px solid #6ee7b7;
+        color: #065f46;
+    }
+
+    .sync-message.error {
+        background-color: #fee2e2;
+        border: 1px solid #fecaca;
+        color: #991b1b;
+    }
+
+    .sync-message.warning {
+        background-color: #fef3c7;
+        border: 1px solid #fde68a;
+        color: #92400e;
+    }
+
+    .empty-state a {
+        color: #4f46e5;
+        text-decoration: none;
+        font-weight: 600;
+    }
+
+    .empty-state a:hover {
+        text-decoration: underline;
+    }
+
+    h3 {
+        margin-bottom: 8px;
+        color: #1a1a1a;
+    }
+
+    @media (max-width: 768px) {
+        .header-section {
+            flex-direction: column;
+            align-items: stretch;
+        }
+
+        .sync-button {
+            width: 100%;
+            justify-content: center;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const syncButton = document.getElementById('syncButton');
+        const syncMessage = document.getElementById('syncMessage');
+        const syncText = syncButton.querySelector('.sync-text');
+        const originalText = syncText.textContent;
+
+        syncButton.addEventListener('click', async function() {
+            // Disable button and show loading state
+            syncButton.disabled = true;
+            syncButton.classList.add('syncing');
+            syncText.textContent = 'Syncing...';
+
+            // Hide any previous messages
+            syncMessage.style.display = 'none';
+            syncMessage.className = 'sync-message';
+
+            try {
+                const response = await fetch('/api/sync-users', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                });
+
+                const data = await response.json();
+
+                // Show message based on response
+                if (data.status === 'success') {
+                    syncMessage.className = 'sync-message success';
+                    syncMessage.innerHTML = `✓ ${data.message}`;
+                    syncMessage.style.display = 'flex';
+
+                    // Reload the page after a short delay to show updated users
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 1500);
+                } else if (data.status === 'warning') {
+                    syncMessage.className = 'sync-message warning';
+                    syncMessage.innerHTML = `⚠️ ${data.message}`;
+                    syncMessage.style.display = 'flex';
+
+                    // Re-enable button
+                    syncButton.disabled = false;
+                    syncButton.classList.remove('syncing');
+                    syncText.textContent = originalText;
+                } else {
+                    throw new Error(data.message || 'Failed to sync users');
+                }
+            } catch (error) {
+                console.error('Sync error:', error);
+                syncMessage.className = 'sync-message error';
+                syncMessage.innerHTML = `✗ ${error.message}`;
+                syncMessage.style.display = 'flex';
+
+                // Re-enable button
+                syncButton.disabled = false;
+                syncButton.classList.remove('syncing');
+                syncText.textContent = originalText;
+            }
+        });
+    });
+</script>
+{% endblock %}

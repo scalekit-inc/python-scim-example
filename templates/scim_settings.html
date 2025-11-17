@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+
+{% block title %}SCIM Settings - Scalekit SCIM Example{% endblock %}
+
+{% block content %}
+<div class="card">
+    <h1>SCIM Configuration</h1>
+    <p class="subtitle">Configure SCIM directory synchronization with your identity provider</p>
+
+    <div class="org-info">
+        <strong>Organization ID:</strong> {{ org_id }}
+    </div>
+
+    <div class="info-box">
+        <h3>How to Configure SCIM</h3>
+        <ol>
+            <li>Use the embedded admin portal below to configure your SCIM connection</li>
+            <li>Select your identity provider (Okta, Azure AD, Google Workspace, etc.)</li>
+            <li>Copy the SCIM endpoint URL and Bearer token</li>
+            <li>Configure these credentials in your identity provider's SCIM settings</li>
+            <li>Enable user provisioning to start syncing users</li>
+        </ol>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="font-size: 20px; margin-bottom: 20px;">Scalekit Admin Portal</h2>
+
+    <div id="portal-container">
+        <iframe
+            src="{{ embed_url }}"
+            width="100%"
+            height="600px"
+            frameborder="0"
+            allow="clipboard-write"
+            style="border: 1px solid #e2e8f0; border-radius: 8px;"
+        >
+        </iframe>
+    </div>
+
+    <div class="portal-info">
+        <p><strong>Note:</strong> This portal link is valid for 1 minute and sessions timeout after 6 hours.</p>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="font-size: 20px; margin-bottom: 10px;">Webhook Events</h2>
+    <p style="color: #666; margin-bottom: 16px;">
+        This application listens for the following webhook events from Scalekit:
+    </p>
+
+    <div class="webhook-events">
+        <div class="webhook-event">
+            <div class="event-name">organization.directory.user_created</div>
+            <div class="event-description">Triggered when a new user is provisioned via SCIM</div>
+        </div>
+        <div class="webhook-event">
+            <div class="event-name">organization.directory.user_updated</div>
+            <div class="event-description">Triggered when a user's information is updated</div>
+        </div>
+        <div class="webhook-event">
+            <div class="event-name">organization.directory.user_deleted</div>
+            <div class="event-description">Triggered when a user is deprovisioned</div>
+        </div>
+    </div>
+
+    <div class="webhook-endpoint">
+        <strong>Webhook Endpoint:</strong>
+        <code>https://your-domain.com/webhooks/scalekit</code>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_styles %}
+<style>
+    .info-box {
+        background-color: #f0f9ff;
+        border: 1px solid #bae6fd;
+        border-radius: 8px;
+        padding: 20px;
+        margin: 20px 0;
+    }
+
+    .info-box h3 {
+        color: #0c4a6e;
+        margin-bottom: 12px;
+        font-size: 16px;
+    }
+
+    .info-box ol {
+        margin-left: 20px;
+        color: #475569;
+    }
+
+    .info-box li {
+        margin-bottom: 8px;
+        line-height: 1.6;
+    }
+
+    #portal-container {
+        position: relative;
+        min-height: 600px;
+    }
+
+    .portal-info {
+        margin-top: 16px;
+        padding: 12px;
+        background-color: #fef3c7;
+        border-left: 4px solid #f59e0b;
+        border-radius: 4px;
+        font-size: 14px;
+        color: #92400e;
+    }
+
+    .webhook-events {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-bottom: 20px;
+    }
+
+    .webhook-event {
+        padding: 16px;
+        background-color: #f8fafc;
+        border-left: 4px solid #4f46e5;
+        border-radius: 4px;
+    }
+
+    .event-name {
+        font-family: 'Courier New', monospace;
+        font-weight: 600;
+        color: #4f46e5;
+        margin-bottom: 4px;
+    }
+
+    .event-description {
+        color: #666;
+        font-size: 14px;
+    }
+
+    .webhook-endpoint {
+        padding: 16px;
+        background-color: #f1f5f9;
+        border-radius: 4px;
+        margin-top: 20px;
+    }
+
+    .webhook-endpoint code {
+        display: block;
+        margin-top: 8px;
+        padding: 8px 12px;
+        background-color: #1e293b;
+        color: #10b981;
+        border-radius: 4px;
+        font-family: 'Courier New', monospace;
+        font-size: 14px;
+    }
+
+    h2 {
+        color: #1a1a1a;
+    }
+</style>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    // Reload the portal link periodically if it expires
+    // The portal link expires after 1 minute, so we reload the page
+    // to generate a fresh link if the user stays on the page
+    let inactivityTime = 0;
+    const maxInactivityMinutes = 50; // Reload before the 60-minute expiry
+
+    setInterval(function() {
+        inactivityTime++;
+        if (inactivityTime >= maxInactivityMinutes) {
+            console.log('Portal link may have expired, reloading...');
+            location.reload();
+        }
+    }, 60000); // Check every minute
+
+    // Reset inactivity timer on user interaction
+    document.addEventListener('mousemove', function() {
+        inactivityTime = 0;
+    });
+    document.addEventListener('keypress', function() {
+        inactivityTime = 0;
+    });
+</script>
+{% endblock %}
