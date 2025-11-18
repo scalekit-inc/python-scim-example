@@ -4,9 +4,11 @@ Webhook Event Handlers for SCIM Operations
 This module contains handlers for processing SCIM webhook events from Scalekit,
 including user creation, updates, and deletions.
 """
-
+import hashlib
+import hmac
 from datetime import datetime
 from flask import current_app
+import os
 
 
 def handle_user_created(user_data, users_db):
@@ -190,32 +192,3 @@ def extract_roles_from_api_user(user):
     # Default role if no roles are present
     current_app.logger.info('No roles found in API user, defaulting to [User]')
     return ['User']
-
-"""
-This is an additional utility function for webhook signature verification
-This not used in the above handlers but provided for completeness.
-"""
-def verify_webhook_signature(payload, signature, secret):
-    """
-    Verify the webhook signature to ensure the request is from Scalekit.
-
-    Args:
-        payload: The raw request body
-        signature: The signature from the webhook header
-        secret: The webhook secret from Scalekit
-
-    Returns:
-        bool: True if signature is valid, False otherwise
-    """
-    if not secret:
-        app.logger.warning('Webhook secret not configured')
-        return False
-
-    # Scalekit uses HMAC SHA256 for webhook signatures
-    expected_signature = hmac.new(
-        secret.encode('utf-8'),
-        payload,
-        hashlib.sha256
-    ).hexdigest()
-
-    return hmac.compare_digest(expected_signature, signature)

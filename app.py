@@ -114,32 +114,35 @@ def handle_webhook():
     try:
         # Get the JSON payload
         payload = request.get_json()
+        app.logger.warning("Payload received: ", payload)
 
         if not payload:
             app.logger.error('Empty webhook payload received')
             return jsonify({'error': 'Empty payload'}), 400
 
         # Get headers for signature verification
-        headers = dict(request.headers)
 
-        # Verify webhook signature using Scalekit SDK
+        app.logger.warning("Headers received: ", request.headers)
+
+        # Verify webhook signature
         webhook_secret = os.getenv('SCALEKIT_WEBHOOK_SECRET')
         if webhook_secret:
             try:
-                # The SDK's verify_webhook_signature expects payload dict and headers
-                is_valid = scalekit_client.verify_webhook_signature(
+                # First, try using Scalekit SDK's verification method
+                is_valid = scalekit_client.verify_webhook_payload(
                     payload=payload,
-                    headers=headers,
+                    headers=request.headers,
                     secret=webhook_secret
                 )
 
                 if not is_valid:
-                    app.logger.warning('Invalid webhook signature')
+                    app.logger.warning('Invalid webhook signature (SDK verification)')
                     return jsonify({'error': 'Invalid signature'}), 401
             except Exception as verify_error:
-                app.logger.error(f'Error verifying webhook signature: {str(verify_error)}')
-                # Continue processing if verification method not available
-                app.logger.warning('Skipping signature verification due to error')
+                app.logger.warning(f'SDK verification failed: {str(verify_error)}')
+                return jsonify({'error': 'Invalid signature'}), 401
+        else:
+            app.logger.warning('SCALEKIT_WEBHOOK_SECRET not configured, skipping signature verification')
 
         event_type = payload.get('type')
         event_data = payload.get('data', {})
