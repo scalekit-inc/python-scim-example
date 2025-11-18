@@ -10,7 +10,6 @@ This sample application demonstrates:
 2. **Manual User Sync** - One-click button to fetch and sync all users from Scalekit's directory API
 3. **SCIM Settings Page** - Embeds Scalekit's Admin Portal for easy SCIM configuration by organization admins
 4. **Webhook Integration** - Listens for SCIM events from Scalekit and automatically syncs the local user database
-5. **Real-time Synchronization** - Handles user creation, updates, and deletion events from identity providers
 
 ## Prerequisites
 
@@ -27,19 +26,8 @@ git clone <repository-url>
 cd python-scim-example
 ```
 
-2. **Create a virtual environment**
 
-```bash
-python -m venv venv
-
-# On macOS/Linux
-source venv/bin/activate
-
-# On Windows
-venv\Scripts\activate
-```
-
-3. **Install dependencies**
+2**Install dependencies**
 
 ```bash
 pip install -r requirements.txt
@@ -55,17 +43,22 @@ cp .env.example .env
 
 Edit the `.env` file with your Scalekit credentials:
 
+
 ```env
 SCALEKIT_ENVIRONMENT_URL=https://your-env.scalekit.com
 SCALEKIT_CLIENT_ID=your_client_id_here
 SCALEKIT_CLIENT_SECRET=your_client_secret_here
 SCALEKIT_WEBHOOK_SECRET=your_webhook_secret_here
+DEFAULT_ORG_ID=org_12345
 ```
 
 To get these credentials:
 - Log in to your [Scalekit Dashboard](https://app.scalekit.com)
-- Navigate to **API Config** to find your Client ID and Client Secret
+- Navigate to **Settings** to find your Client ID and Client Secret
 - Navigate to **Webhooks** to create a webhook endpoint and get your webhook secret
+- Check [Quick start]('https://docs.scalekit.com/directory/scim/quickstart') for setting up webhooks
+- create an org in scalkit dashboard and get the org id for which the scim needs to be configured
+  use that org id as DEFAULT_ORG_ID in the .env file
 
 ## Running the Application
 
@@ -77,20 +70,6 @@ python app.py
 
 The application will be available at `http://localhost:5000`
 
-## Application Structure
-
-```
-python-scim-example/
-├── app.py                 # Main Flask application
-├── templates/             # HTML templates
-│   ├── base.html         # Base template with navigation
-│   ├── users.html        # Users directory page
-│   ├── scim_settings.html # SCIM configuration page
-│   └── error.html        # Error page
-├── requirements.txt       # Python dependencies
-├── .env.example          # Environment variables template
-└── README.md             # This file
-```
 
 ## Usage Guide
 
@@ -98,20 +77,6 @@ python-scim-example/
 
 Navigate to `http://localhost:5000/users` to see the users directory. Initially, you'll see two sample users. As you configure SCIM and sync users from your identity provider, they'll appear here automatically.
 
-#### Manual User Sync
-
-You can manually sync users from Scalekit at any time by clicking the **"Sync Users from Scalekit"** button on the Users page. This will:
-
-1. Fetch all directories for your organization using `scalekit_client.directory.list_directories()`
-2. Retrieve all users from the directory using `scalekit_client.directory.list_directory_users()`
-3. Update your local database with the latest user information
-4. Automatically handle pagination for organizations with many users
-
-This is useful for:
-- Initial bulk import of existing users
-- Recovering from sync issues
-- Testing the Scalekit API integration
-- Ensuring your local database is up-to-date
 
 ### 2. Configure SCIM
 
@@ -168,32 +133,6 @@ def verify_webhook_signature(payload, signature, secret):
     return hmac.compare_digest(expected_signature, signature)
 ```
 
-### Production Deployment Checklist
-
-Before deploying to production:
-
-- [ ] Replace the in-memory database with a real database (PostgreSQL, MySQL, etc.)
-- [ ] Set a strong `FLASK_SECRET_KEY` for session management
-- [ ] Set `FLASK_DEBUG=False` in production
-- [ ] Use a production WSGI server like Gunicorn instead of Flask's development server
-- [ ] Implement proper authentication and authorization
-- [ ] Add HTTPS/SSL certificates
-- [ ] Configure your domain in Scalekit's Redirect URIs
-- [ ] Set up proper logging and monitoring
-- [ ] Implement rate limiting for webhook endpoints
-- [ ] Add comprehensive error handling
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/` | GET | Redirects to users page |
-| `/users` | GET | Displays users directory |
-| `/scim-settings` | GET | Displays SCIM configuration page with embedded admin portal |
-| `/webhooks/scalekit` | POST | Receives SCIM webhook events from Scalekit |
-| `/api/users` | GET | Returns users as JSON |
-| `/api/sync-users` | POST | Manually syncs users from Scalekit directory API |
-
 ## Customization
 
 ### Changing Role Mapping
@@ -210,20 +149,6 @@ def extract_role_from_user(user_data):
     return 'User'
 ```
 
-### Using a Real Database
-
-Replace the `users_db` dictionary with database calls. Example using SQLAlchemy:
-
-```python
-from flask_sqlalchemy import SQLAlchemy
-
-db = SQLAlchemy(app)
-
-class User(db.Model):
-    id = db.Column(db.String(255), primary_key=True)
-    email = db.Column(db.String(255), unique=True)
-    # ... other fields
-```
 
 ## Resources
 
@@ -260,7 +185,3 @@ For issues or questions:
 - [Scalekit Documentation](https://docs.scalekit.com)
 - [Scalekit Support](https://scalekit.com/support)
 - [GitHub Issues](https://github.com/scalekit-inc/scalekit-sdk-python/issues)
-
-## License
-
-This example application is provided as-is for demonstration purposes.

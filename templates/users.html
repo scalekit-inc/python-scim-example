@@ -9,17 +9,11 @@
             <h1>Users Directory</h1>
             <p class="subtitle">Manage and view users synchronized via SCIM</p>
         </div>
-        <button id="syncButton" class="sync-button">
-            <span class="sync-icon">🔄</span>
-            <span class="sync-text">Sync Users from Scalekit</span>
-        </button>
     </div>
 
     <div class="org-info">
         <strong>Organization ID:</strong> {{ org_id }}
     </div>
-
-    <div id="syncMessage" class="sync-message" style="display: none;"></div>
 
     {% if users %}
     <table>
@@ -46,7 +40,13 @@
                 <td>{{ user.email }}</td>
                 <td>{{ user.username }}</td>
                 <td>
-                    <span class="role-badge">{{ user.role }}</span>
+                    {% if user.roles %}
+                        {% for role in user.roles %}
+                            <span class="role-badge">{{ role }}</span>{% if not loop.last %} {% endif %}
+                        {% endfor %}
+                    {% else %}
+                        <span class="role-badge">User</span>
+                    {% endif %}
                 </td>
                 <td>
                     {% if user.active %}
@@ -83,90 +83,7 @@
 {% block extra_styles %}
 <style>
     .header-section {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
         margin-bottom: 20px;
-        gap: 20px;
-    }
-
-    .sync-button {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 12px 24px;
-        background-color: #4f46e5;
-        color: white;
-        border: none;
-        border-radius: 6px;
-        font-size: 14px;
-        font-weight: 600;
-        cursor: pointer;
-        transition: all 0.2s;
-        white-space: nowrap;
-    }
-
-    .sync-button:hover:not(:disabled) {
-        background-color: #4338ca;
-        transform: translateY(-1px);
-        box-shadow: 0 4px 6px rgba(79, 70, 229, 0.3);
-    }
-
-    .sync-button:active:not(:disabled) {
-        transform: translateY(0);
-    }
-
-    .sync-button:disabled {
-        background-color: #9ca3af;
-        cursor: not-allowed;
-        opacity: 0.6;
-    }
-
-    .sync-icon {
-        font-size: 16px;
-        display: inline-block;
-        transition: transform 0.3s;
-    }
-
-    .sync-button.syncing .sync-icon {
-        animation: spin 1s linear infinite;
-    }
-
-    @keyframes spin {
-        from {
-            transform: rotate(0deg);
-        }
-        to {
-            transform: rotate(360deg);
-        }
-    }
-
-    .sync-message {
-        padding: 12px 16px;
-        border-radius: 6px;
-        margin-bottom: 20px;
-        font-size: 14px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-    }
-
-    .sync-message.success {
-        background-color: #d1fae5;
-        border: 1px solid #6ee7b7;
-        color: #065f46;
-    }
-
-    .sync-message.error {
-        background-color: #fee2e2;
-        border: 1px solid #fecaca;
-        color: #991b1b;
-    }
-
-    .sync-message.warning {
-        background-color: #fef3c7;
-        border: 1px solid #fde68a;
-        color: #92400e;
     }
 
     .empty-state a {
@@ -183,136 +100,77 @@
         margin-bottom: 8px;
         color: #1a1a1a;
     }
-
-    @media (max-width: 768px) {
-        .header-section {
-            flex-direction: column;
-            align-items: stretch;
-        }
-
-        .sync-button {
-            width: 100%;
-            justify-content: center;
-        }
-    }
 </style>
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        const syncButton = document.getElementById('syncButton');
-        const syncMessage = document.getElementById('syncMessage');
-        const syncText = syncButton.querySelector('.sync-text');
-        const originalText = syncText.textContent;
-
         // Auto-refresh configuration
-        const AUTO_REFRESH_INTERVAL = 30000; // 30 seconds
-        let autoRefreshTimer = null;
-        let lastUserCount = {{ users|length }};
+        const WEBHOOK_CHECK_INTERVAL = 2000; // Check for webhooks every 2 seconds
+        let webhookCheckTimer = null;
+        let lastWebhookTimestamp = 0;
 
-        // Function to check for user updates
-        async function checkForUpdates() {
+        // Function to check for webhook updates
+        async function checkForWebhookUpdates() {
             try {
-                const response = await fetch('/api/users');
+                const response = await fetch('/api/webhook-status');
                 const data = await response.json();
 
-                // If user count changed, reload the page
-                if (data.total !== lastUserCount) {
-                    console.log(`User count changed from ${lastUserCount} to ${data.total}, refreshing...`);
+                // If webhook timestamp changed, reload the page
+                if (data.last_update > lastWebhookTimestamp) {
+                    console.log('Webhook received, refreshing UI...');
                     window.location.reload();
                 }
             } catch (error) {
-                console.error('Error checking for updates:', error);
+                console.error('Error checking for webhook updates:', error);
             }
         }
 
-        // Start auto-refresh
-        function startAutoRefresh() {
-            if (autoRefreshTimer) {
-                clearInterval(autoRefreshTimer);
+        // Start webhook check
+        function startWebhookCheck() {
+            if (webhookCheckTimer) {
+                clearInterval(webhookCheckTimer);
             }
-            autoRefreshTimer = setInterval(checkForUpdates, AUTO_REFRESH_INTERVAL);
-            console.log('Auto-refresh enabled: checking for updates every 30 seconds');
+            webhookCheckTimer = setInterval(checkForWebhookUpdates, WEBHOOK_CHECK_INTERVAL);
+            console.log('Webhook check enabled: polling every 2 seconds');
         }
 
-        // Stop auto-refresh (when user is actively interacting)
-        function stopAutoRefresh() {
-            if (autoRefreshTimer) {
-                clearInterval(autoRefreshTimer);
-                autoRefreshTimer = null;
+        // Stop webhook check
+        function stopWebhookCheck() {
+            if (webhookCheckTimer) {
+                clearInterval(webhookCheckTimer);
+                webhookCheckTimer = null;
             }
         }
 
-        // Start auto-refresh on page load
-        startAutoRefresh();
+        // Initialize last webhook timestamp
+        async function initializeWebhookCheck() {
+            try {
+                const response = await fetch('/api/webhook-status');
+                const data = await response.json();
+                lastWebhookTimestamp = data.last_update;
+                console.log('Initial webhook timestamp:', lastWebhookTimestamp);
 
-        // Stop auto-refresh when page is hidden/closed
+                // Start checking for webhook updates
+                startWebhookCheck();
+            } catch (error) {
+                console.error('Error initializing webhook check:', error);
+                // Start anyway with timestamp 0
+                startWebhookCheck();
+            }
+        }
+
+        // Initialize on page load
+        initializeWebhookCheck();
+
+        // Stop webhook check when page is hidden/closed
         document.addEventListener('visibilitychange', function() {
             if (document.hidden) {
-                stopAutoRefresh();
+                stopWebhookCheck();
             } else {
-                startAutoRefresh();
-            }
-        });
-
-        syncButton.addEventListener('click', async function() {
-            // Temporarily stop auto-refresh during manual sync
-            stopAutoRefresh();
-
-            // Disable button and show loading state
-            syncButton.disabled = true;
-            syncButton.classList.add('syncing');
-            syncText.textContent = 'Syncing...';
-
-            // Hide any previous messages
-            syncMessage.style.display = 'none';
-            syncMessage.className = 'sync-message';
-
-            try {
-                const response = await fetch('/api/sync-users', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    }
-                });
-
-                const data = await response.json();
-
-                // Show message based on response
-                if (data.status === 'success') {
-                    syncMessage.className = 'sync-message success';
-                    syncMessage.innerHTML = `✓ ${data.message}`;
-                    syncMessage.style.display = 'flex';
-
-                    // Reload the page after a short delay to show updated users
-                    setTimeout(() => {
-                        window.location.reload();
-                    }, 1500);
-                } else if (data.status === 'warning') {
-                    syncMessage.className = 'sync-message warning';
-                    syncMessage.innerHTML = `⚠️ ${data.message}`;
-                    syncMessage.style.display = 'flex';
-
-                    // Re-enable button and restart auto-refresh
-                    syncButton.disabled = false;
-                    syncButton.classList.remove('syncing');
-                    syncText.textContent = originalText;
-                    startAutoRefresh();
-                } else {
-                    throw new Error(data.message || 'Failed to sync users');
-                }
-            } catch (error) {
-                console.error('Sync error:', error);
-                syncMessage.className = 'sync-message error';
-                syncMessage.innerHTML = `✗ ${error.message}`;
-                syncMessage.style.display = 'flex';
-
-                // Re-enable button and restart auto-refresh
-                syncButton.disabled = false;
-                syncButton.classList.remove('syncing');
-                syncText.textContent = originalText;
-                startAutoRefresh();
+                // Re-initialize when page becomes visible again
+                initializeWebhookCheck();
             }
         });
     });
