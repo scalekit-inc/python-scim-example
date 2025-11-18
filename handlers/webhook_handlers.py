@@ -4,11 +4,9 @@ Webhook Event Handlers for SCIM Operations
 This module contains handlers for processing SCIM webhook events from Scalekit,
 including user creation, updates, and deletions.
 """
-import hashlib
-import hmac
+
 from datetime import datetime
 from flask import current_app
-import os
 
 
 def handle_user_created(user_data, users_db):

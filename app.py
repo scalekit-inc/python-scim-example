@@ -7,7 +7,7 @@ into a B2B application. It includes:
 2. A SCIM settings page with embedded Scalekit Admin Portal
 3. Webhook endpoint to receive and process SCIM events
 """
-
+import json
 import os
 import hmac
 import hashlib
@@ -38,7 +38,6 @@ scalekit_client = ScalekitClient(
 )
 
 # In-memory database for users
-# In a production app, this would be a real database
 users_db = {
 }
 
@@ -114,6 +113,9 @@ def handle_webhook():
     try:
         # Get the JSON payload
         payload = request.get_json()
+
+
+
         app.logger.warning("Payload received: ", payload)
 
         if not payload:
@@ -130,7 +132,7 @@ def handle_webhook():
             try:
                 # First, try using Scalekit SDK's verification method
                 is_valid = scalekit_client.verify_webhook_payload(
-                    payload=payload,
+                    payload=request.get_data(), # Raw data for signature verification
                     headers=request.headers,
                     secret=webhook_secret
                 )
