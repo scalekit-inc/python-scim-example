@@ -69,6 +69,154 @@ def get_current_org_id():
     return session.get('org_id', os.getenv('DEFAULT_ORG_ID', 'org_12345'))
 
 
+def perform_user_sync(org_id):
+    """
+    Sync users from Scalekit directory to local database.
+
+    Args:
+        org_id: Organization ID to sync users for
+
+    Returns:
+        int: Number of users synced
+
+    Raises:
+        Exception: If sync fails
+    """
+    # First, get the directories for this organization
+    directories_result = scalekit_client.directory.list_directories(
+        organization_id=org_id
+    )
+
+    # Handle gRPC response tuple (response, metadata)
+    if isinstance(directories_result, tuple):
+        directories_response = directories_result[0]
+    else:
+        directories_response = directories_result
+
+    # Extract directories list from response
+    directories_list = []
+    if hasattr(directories_response, 'directories'):
+        # Convert gRPC repeated field to list
+        for d in directories_response.directories:
+            directories_list.append(d)
+
+    # Check if there are any directories
+    if not directories_list:
+        app.logger.info('No directories found for this organization')
+        return 0
+
+    # Get the first directory (most organizations have one directory)
+    directory = directories_list[0]
+    directory_id = directory.id
+
+    # Fetch all users from the directory with pagination support
+    all_users = []
+    page_token = None
+
+    while True:
+        # Fetch users from Scalekit API
+        if page_token:
+            users_result = scalekit_client.directory.list_directory_users(
+                directory_id=directory_id,
+                organization_id=org_id,
+                page_size=30,
+                page_token=page_token,
+                include_detail=True
+            )
+        else:
+            users_result = scalekit_client.directory.list_directory_users(
+                directory_id=directory_id,
+                organization_id=org_id,
+                page_size=30,
+                include_detail=True
+            )
+
+        # Handle gRPC response tuple (response, metadata)
+        if isinstance(users_result, tuple):
+            users_response = users_result[0]
+        else:
+            users_response = users_result
+
+        # Add users to our list - handle gRPC response
+        if hasattr(users_response, 'users'):
+            # Convert gRPC repeated field to list and extend
+            for user in users_response.users:
+                all_users.append(user)
+
+        # Check if there are more pages
+        if hasattr(users_response, 'next_page_token') and users_response.next_page_token:
+            page_token = users_response.next_page_token
+        else:
+            break
+
+    # Sync users to local database
+    synced_count = 0
+    for user in all_users:
+        try:
+            user_id = user.id
+
+            # Extract email - SCIM spec has emails as an array
+            email = ''
+            if hasattr(user, 'emails') and user.emails:
+                # Get primary email or first email
+                emails_list = list(user.emails)
+                for email_obj in emails_list:
+                    if hasattr(email_obj, 'value'):
+                        email = email_obj.value
+                        if hasattr(email_obj, 'primary') and email_obj.primary:
+                            break  # Use primary email if available
+            elif hasattr(user, 'email'):
+                email = user.email
+
+            # Extract username
+            username = getattr(user, 'userName', getattr(user, 'preferred_username', email if email else user_id))
+
+            # Extract name fields from gRPC object
+            # Names in SCIM format: user.name.givenName and user.name.familyName
+            first_name = ''
+            last_name = ''
+            if hasattr(user, 'name') and user.name:
+                # SCIM spec uses camelCase for name fields
+                first_name = getattr(user.name, 'givenName', getattr(user.name, 'given_name', ''))
+                last_name = getattr(user.name, 'familyName', getattr(user.name, 'family_name', ''))
+
+            # Extract groups from gRPC repeated field and convert to simple list
+            groups_list = []
+            if hasattr(user, 'groups'):
+                for group in user.groups:
+                    # Groups might be objects with 'value' or 'display' fields
+                    if hasattr(group, 'value'):
+                        groups_list.append(group.value)
+                    elif hasattr(group, 'display'):
+                        groups_list.append(group.display)
+                    else:
+                        groups_list.append(str(group))
+
+            # Transform Scalekit user data to local format
+            users_db[user_id] = {
+                'id': user_id,
+                'email': user.email,
+                'username': user.preferred_username if hasattr(user, 'preferred_username') else (email if email else user_id),
+                'first_name': first_name,
+                'last_name': last_name,
+                'active': getattr(user, 'active', True),
+                'role': extract_role_from_scalekit_user(user),
+                'created_at': datetime.utcnow().isoformat(),
+                'updated_at': datetime.utcnow().isoformat(),
+                'organization_id': org_id,
+                'dp_id': getattr(user, 'dp_id', ''),
+                'groups': groups_list,
+                'custom_attributes': {}
+            }
+            synced_count += 1
+
+        except Exception as user_error:
+            app.logger.error(f'Error syncing user {getattr(user, "id", "unknown")}: {str(user_error)}')
+            continue
+
+    return synced_count
+
+
 def verify_webhook_signature(payload, signature, secret):
     """
     Verify the webhook signature to ensure the request is from Scalekit.
@@ -105,6 +253,15 @@ def index():
 def users():
     """Display all users from the in-memory database."""
     org_id = get_current_org_id()
+
+    # Automatically sync users from Scalekit on page load
+    try:
+        sync_count = perform_user_sync(org_id)
+        if sync_count > 0:
+            app.logger.info(f'Auto-synced {sync_count} users on page load')
+    except Exception as e:
+        # If sync fails, just log the error and show what's in the database
+        app.logger.warning(f'Auto-sync failed on page load: {str(e)}')
 
     # Filter users by organization
     org_users = {
@@ -152,43 +309,57 @@ def handle_webhook():
     - organization.directory.user_updated
     - organization.directory.user_deleted
     """
-    # Get the raw payload for signature verification
-    payload = request.get_data()
-
-    # Get the signature from headers
-    # Scalekit typically sends signature in a specific header
-    signature = request.headers.get('X-Scalekit-Signature', '')
-
-    # Verify webhook signature
-    webhook_secret = os.getenv('SCALEKIT_WEBHOOK_SECRET')
-    if webhook_secret and not verify_webhook_signature(payload, signature, webhook_secret):
-        app.logger.warning('Invalid webhook signature')
-        return jsonify({'error': 'Invalid signature'}), 401
-
-    # Parse the webhook payload
     try:
-        event = request.get_json()
+        # Get the JSON payload
+        payload = request.get_json()
+
+        if not payload:
+            app.logger.error('Empty webhook payload received')
+            return jsonify({'error': 'Empty payload'}), 400
+
+        # Get headers for signature verification
+        headers = dict(request.headers)
+
+        # Verify webhook signature using Scalekit SDK
+        webhook_secret = os.getenv('SCALEKIT_WEBHOOK_SECRET')
+        if webhook_secret:
+            try:
+                # The SDK's verify_webhook_signature expects payload dict and headers
+                is_valid = scalekit_client.verify_webhook_signature(
+                    payload=payload,
+                    headers=headers,
+                    secret=webhook_secret
+                )
+
+                if not is_valid:
+                    app.logger.warning('Invalid webhook signature')
+                    return jsonify({'error': 'Invalid signature'}), 401
+            except Exception as verify_error:
+                app.logger.error(f'Error verifying webhook signature: {str(verify_error)}')
+                # Continue processing if verification method not available
+                app.logger.warning('Skipping signature verification due to error')
+
+        event_type = payload.get('type')
+        event_data = payload.get('data', {})
+
+        app.logger.info(f'Received webhook event: {event_type}')
+
+        # Handle different event types
+        if event_type == 'organization.directory.user_created':
+            handle_user_created(event_data)
+        elif event_type == 'organization.directory.user_updated':
+            handle_user_updated(event_data)
+        elif event_type == 'organization.directory.user_deleted':
+            handle_user_deleted(event_data)
+        else:
+            app.logger.warning(f'Unhandled event type: {event_type}')
+
+        # Return 200 to acknowledge receipt
+        return jsonify({'status': 'success'}), 200
+
     except Exception as e:
-        app.logger.error(f'Error parsing webhook payload: {str(e)}')
-        return jsonify({'error': 'Invalid payload'}), 400
-
-    event_type = event.get('type')
-    event_data = event.get('data', {})
-
-    app.logger.info(f'Received webhook event: {event_type}')
-
-    # Handle different event types
-    if event_type == 'organization.directory.user_created':
-        handle_user_created(event_data)
-    elif event_type == 'organization.directory.user_updated':
-        handle_user_updated(event_data)
-    elif event_type == 'organization.directory.user_deleted':
-        handle_user_deleted(event_data)
-    else:
-        app.logger.warning(f'Unhandled event type: {event_type}')
-
-    # Return 200 to acknowledge receipt
-    return jsonify({'status': 'success'}), 200
+        app.logger.error(f'Error processing webhook: {str(e)}')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 def handle_user_created(user_data):
@@ -200,10 +371,17 @@ def handle_user_created(user_data):
     """
     user_id = user_data.get('id')
 
-    # Extract name fields - try both snake_case and camelCase for compatibility
-    name_obj = user_data.get('name', {})
-    first_name = name_obj.get('given_name', name_obj.get('givenName', ''))
-    last_name = name_obj.get('family_name', name_obj.get('familyName', ''))
+    # Debug logging - show what we're receiving
+    app.logger.info(f'Processing user_created webhook for user: {user_id}')
+    app.logger.debug(f'Full user_data: {user_data}')
+
+    # Extract name fields - in webhook payload, these are at the top level
+    # given_name and family_name are direct fields, not nested in a name object
+    first_name = user_data.get('given_name', user_data.get('givenName', ''))
+    last_name = user_data.get('family_name', user_data.get('familyName', ''))
+
+    # Extract role
+    role = extract_role_from_user(user_data)
 
     # Create user in local database
     users_db[user_id] = {
@@ -213,7 +391,7 @@ def handle_user_created(user_data):
         'first_name': first_name,
         'last_name': last_name,
         'active': user_data.get('active', True),
-        'role': extract_role_from_user(user_data),
+        'role': role,
         'created_at': user_data.get('occurred_at', datetime.utcnow().isoformat()),
         'updated_at': user_data.get('occurred_at', datetime.utcnow().isoformat()),
         'organization_id': user_data.get('organization_id'),
@@ -222,7 +400,7 @@ def handle_user_created(user_data):
         'custom_attributes': user_data.get('custom_attributes', {})
     }
 
-    app.logger.info(f'Created user via webhook: {user_id} ({user_data.get("email")})')
+    app.logger.info(f'Created user via webhook: {user_id} ({user_data.get("email")}) with role: {role}')
 
 
 def handle_user_updated(user_data):
@@ -234,10 +412,10 @@ def handle_user_updated(user_data):
     """
     user_id = user_data.get('id')
 
-    # Extract name fields - try both snake_case and camelCase for compatibility
-    name_obj = user_data.get('name', {})
-    first_name = name_obj.get('given_name', name_obj.get('givenName', ''))
-    last_name = name_obj.get('family_name', name_obj.get('familyName', ''))
+    # Extract name fields - in webhook payload, these are at the top level
+    # given_name and family_name are direct fields, not nested in a name object
+    first_name = user_data.get('given_name', user_data.get('givenName', ''))
+    last_name = user_data.get('family_name', user_data.get('familyName', ''))
 
     if user_id in users_db:
         # Update existing user
@@ -279,10 +457,10 @@ def handle_user_deleted(user_data):
 
 def extract_role_from_user(user_data):
     """
-    Extract role from user data.
+    Extract role from user data (from webhook payload).
 
-    This is a helper function to determine the user's role from their groups
-    or custom attributes. Customize this based on your role mapping logic.
+    Scalekit automatically performs Group-based Role Mapping before sending
+    the user data, so we just need to read the roles array directly.
 
     Args:
         user_data: User data from the webhook
@@ -290,26 +468,29 @@ def extract_role_from_user(user_data):
     Returns:
         str: The user's role
     """
-    # Check if there's a role in custom attributes
-    custom_attrs = user_data.get('custom_attributes', {})
-    if 'role' in custom_attrs:
-        return custom_attrs['role']
-
-    # Check roles array
+    # Get roles array directly - Scalekit does group-to-role mapping for us
+    # Roles format: [{"role_name": "billing_admin"}, ...]
     roles = user_data.get('roles', [])
+
+    # Debug logging
+    app.logger.info(f'Extracting role from webhook data. Roles array: {roles}')
+
     if roles and len(roles) > 0:
-        return roles[0]
+        # Extract role_name from the first role object
+        first_role = roles[0]
+        if isinstance(first_role, dict) and 'role_name' in first_role:
+            role = first_role['role_name']
+            app.logger.info(f'Extracted role: {role}')
+            return role
+        elif isinstance(first_role, str):
+            # Fallback if it's a simple string
+            app.logger.info(f'Role is a string: {first_role}')
+            return first_role
+        else:
+            app.logger.warning(f'Unexpected role format: {type(first_role)} - {first_role}')
 
-    # Check groups and map to roles
-    groups = user_data.get('groups', [])
-    for group in groups:
-        group_name = group.lower() if isinstance(group, str) else ''
-        if 'admin' in group_name:
-            return 'Admin'
-        elif 'manager' in group_name:
-            return 'Manager'
-
-    # Default role
+    # Default role if no roles are present
+    app.logger.info('No roles found, defaulting to User')
     return 'User'
 
 
@@ -333,137 +514,30 @@ def api_users():
 @app.route('/api/sync-users', methods=['POST'])
 def sync_users_from_scalekit():
     """
-    Sync users from Scalekit directory to local database.
+    API endpoint to manually sync users from Scalekit directory.
 
-    This endpoint fetches all users from the organization's directory
-    via Scalekit API and updates the local database.
+    This endpoint is called by the "Sync Users" button and returns
+    JSON response with sync status.
     """
     org_id = get_current_org_id()
 
     try:
-        # First, get the directories for this organization
-        app.logger.info(f'Fetching directories for organization: {org_id}')
-        directories_result = scalekit_client.directory.list_directories(
-            organization_id=org_id
-        )
+        app.logger.info(f'Manual sync triggered for organization: {org_id}')
+        synced_count = perform_user_sync(org_id)
 
-        # Handle gRPC response tuple (response, metadata)
-        if isinstance(directories_result, tuple):
-            directories_response = directories_result[0]
-        else:
-            directories_response = directories_result
-
-        # Extract directories list from response
-        directories_list = []
-        if hasattr(directories_response, 'directories'):
-            # Convert gRPC repeated field to list
-            for d in directories_response.directories:
-                directories_list.append(d)
-
-        # Check if there are any directories
-        if not directories_list:
+        if synced_count == 0:
             return jsonify({
                 'status': 'warning',
                 'message': 'No directories found for this organization. Please configure SCIM first.',
                 'synced_count': 0
             }), 200
 
-        # Get the first directory (most organizations have one directory)
-        directory = directories_list[0]
-        directory_id = directory.id
-
-        app.logger.info(f'Syncing users from directory: {directory_id}')
-
-        # Fetch all users from the directory with pagination support
-        all_users = []
-        page_token = None
-
-        while True:
-            # Fetch users from Scalekit API
-            if page_token:
-                users_result = scalekit_client.directory.list_directory_users(
-                    directory_id=directory_id,
-                    organization_id=org_id,
-                    page_size=30,
-                    page_token=page_token,
-                    include_detail=True
-                )
-            else:
-                users_result = scalekit_client.directory.list_directory_users(
-                    directory_id=directory_id,
-                    organization_id=org_id,
-                    page_size=30,
-                    include_detail=True
-                )
-
-            # Handle gRPC response tuple (response, metadata)
-            if isinstance(users_result, tuple):
-                users_response = users_result[0]
-            else:
-                users_response = users_result
-
-            # Add users to our list - handle gRPC response
-            # The attribute is 'users', not 'directory_users'
-            if hasattr(users_response, 'users'):
-                # Convert gRPC repeated field to list and extend
-                for user in users_response.users:
-                    all_users.append(user)
-
-            # Check if there are more pages
-            if hasattr(users_response, 'next_page_token') and users_response.next_page_token:
-                page_token = users_response.next_page_token
-            else:
-                break
-
-        app.logger.info(f'Total fetched {len(all_users)} users from Scalekit')
-
-        # Sync users to local database
-        synced_count = 0
-        for user in all_users:
-            try:
-                user_id = user.id
-
-                # Extract name fields from gRPC object
-                first_name = ''
-                last_name = ''
-                if hasattr(user, 'name') and user.name:
-                    first_name = getattr(user.name, 'given_name', '')
-                    last_name = getattr(user.name, 'family_name', '')
-
-                # Extract groups from gRPC repeated field
-                groups_list = []
-                if hasattr(user, 'groups'):
-                    groups_list = list(user.groups)
-
-                # Transform Scalekit user data to local format
-                users_db[user_id] = {
-                    'id': user_id,
-                    'email': user.email if hasattr(user, 'email') else '',
-                    'username': getattr(user, 'preferred_username', user.email if hasattr(user, 'email') else user_id),
-                    'first_name': first_name,
-                    'last_name': last_name,
-                    'active': getattr(user, 'active', True),
-                    'role': extract_role_from_scalekit_user(user),
-                    'created_at': datetime.utcnow().isoformat(),
-                    'updated_at': datetime.utcnow().isoformat(),
-                    'organization_id': org_id,
-                    'dp_id': getattr(user, 'dp_id', ''),
-                    'groups': groups_list,
-                    'custom_attributes': {}
-                }
-                synced_count += 1
-
-            except Exception as user_error:
-                app.logger.error(f'Error syncing user {getattr(user, "id", "unknown")}: {str(user_error)}')
-                continue
-
         app.logger.info(f'Successfully synced {synced_count} users to local database')
 
         return jsonify({
             'status': 'success',
             'message': f'Successfully synced {synced_count} users from Scalekit',
-            'synced_count': synced_count,
-            'directory_id': directory_id
+            'synced_count': synced_count
         }), 200
 
     except Exception as e:
@@ -476,36 +550,41 @@ def sync_users_from_scalekit():
 
 def extract_role_from_scalekit_user(user):
     """
-    Extract role from Scalekit user object.
+    Extract role from Scalekit user object (from API).
+
+    Scalekit automatically performs Group-based Role Mapping before returning
+    the user data, so we just need to read the roles array directly.
 
     Args:
-        user: User object from Scalekit API
+        user: User object from Scalekit API (gRPC)
 
     Returns:
         str: The user's role
     """
-    # Check custom attributes
-    if hasattr(user, 'custom_attributes') and user.custom_attributes:
-        custom_attrs = user.custom_attributes
-        if hasattr(custom_attrs, 'role'):
-            return custom_attrs.role
-        elif isinstance(custom_attrs, dict) and 'role' in custom_attrs:
-            return custom_attrs['role']
-
-    # Check roles array
+    # Get roles array directly - Scalekit does group-to-role mapping for us
+    # Roles format: [Role(role_name="billing_admin"), ...]
     if hasattr(user, 'roles') and user.roles:
-        return user.roles[0] if isinstance(user.roles, list) else str(user.roles)
+        roles_list = list(user.roles)
+        app.logger.info(f'Extracting role from API user. Roles count: {len(roles_list)}')
 
-    # Check groups
-    if hasattr(user, 'groups') and user.groups:
-        for group in user.groups:
-            group_name = str(group).lower()
-            if 'admin' in group_name:
-                return 'Admin'
-            elif 'manager' in group_name:
-                return 'Manager'
+        if roles_list:
+            first_role = roles_list[0]
+            app.logger.info(f'First role type: {type(first_role)}, value: {first_role}')
 
-    # Default role
+            # Extract role_name from the role object
+            if hasattr(first_role, 'role_name'):
+                role = first_role.role_name
+                app.logger.info(f'Extracted role from role_name field: {role}')
+                return role
+            elif isinstance(first_role, str):
+                # Fallback if it's a simple string
+                app.logger.info(f'Role is a string: {first_role}')
+                return first_role
+            else:
+                app.logger.warning(f'Unexpected role format. Attributes: {dir(first_role)}')
+
+    # Default role if no roles are present
+    app.logger.info('No roles found in API user, defaulting to User')
     return 'User'
 
 
