@@ -1,16 +1,4 @@
-"""
-Scalekit SCIM Integration Example Application
-
-This Flask application demonstrates how to integrate Scalekit's SCIM functionality
-into a B2B application. It includes:
-1. A users page displaying users from an in-memory database
-2. A SCIM settings page with embedded Scalekit Admin Portal
-3. Webhook endpoint to receive and process SCIM events
-"""
-import json
 import os
-import hmac
-import hashlib
 import time
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for
 from scalekit import ScalekitClient
@@ -159,12 +147,13 @@ def handle_webhook():
         elif event_type == 'organization.directory.user_deleted':
             handle_user_deleted(event_data, users_db)
         else:
+            # Handle other event types as needed
             app.logger.warning(f'Unhandled event type: {event_type}')
 
-        # Update timestamp to trigger UI refresh
+
         last_webhook_update['timestamp'] = time.time()
 
-        # Return 200 to acknowledge receipt
+
         return jsonify({'status': 'success'}), 200
 
     except Exception as e:
