@@ -7,7 +7,6 @@ A demonstration Python web application showing how to integrate [Scalekit](https
 This sample application demonstrates:
 
 1. **Users Directory Page** - Displays users from an in-memory database with information like email, role, and status
-2. **Manual User Sync** - One-click button to fetch and sync all users from Scalekit's directory API
 3. **SCIM Settings Page** - Embeds Scalekit's Admin Portal for easy SCIM configuration by organization admins
 4. **Webhook Integration** - Listens for SCIM events from Scalekit and automatically syncs the local user database
 
@@ -116,39 +115,6 @@ The application handles three SCIM webhook events:
 | `organization.directory.user_created` | New user provisioned via SCIM | Creates user in local database |
 | `organization.directory.user_updated` | User information updated | Updates existing user record |
 | `organization.directory.user_deleted` | User deprovisioned | Removes user from local database |
-
-## Security Considerations
-
-### Webhook Signature Verification
-
-The application verifies webhook signatures using HMAC SHA256 to ensure requests are from Scalekit:
-
-```python
-def verify_webhook_signature(payload, signature, secret):
-    expected_signature = hmac.new(
-        secret.encode('utf-8'),
-        payload,
-        hashlib.sha256
-    ).hexdigest()
-    return hmac.compare_digest(expected_signature, signature)
-```
-
-## Customization
-
-### Changing Role Mapping
-
-The `extract_role_from_user()` function in `app.py` determines how roles are assigned to users. Customize this based on your business logic:
-
-```python
-def extract_role_from_user(user_data):
-    # Your custom role mapping logic here
-    groups = user_data.get('groups', [])
-    for group in groups:
-        if 'admin' in group.lower():
-            return 'Admin'
-    return 'User'
-```
-
 
 ## Resources
 
