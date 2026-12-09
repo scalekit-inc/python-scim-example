@@ -21,7 +21,7 @@ This sample application demonstrates:
 1. **Clone or download this repository**
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/scalekit-inc/python-scim-example.git
 cd python-scim-example
 ```
 
@@ -55,8 +55,8 @@ To get these credentials:
 - Log in to your [Scalekit Dashboard](https://app.scalekit.com)
 - Navigate to **Settings** to find your Client ID and Client Secret
 - Navigate to **Webhooks** to create a webhook endpoint and get your webhook secret
-- Check [Quick start]('https://docs.scalekit.com/directory/scim/quickstart') for setting up webhooks
-- create an org in scalkit dashboard and get the org id for which the scim needs to be configured
+- Check [Quick start](https://docs.scalekit.com/directory/scim/quickstart/) for setting up webhooks
+- create an org in Scalekit dashboard and get the org id for which the scim needs to be configured
   use that org id as DEFAULT_ORG_ID in the .env file
 
 ## Running the Application
@@ -120,8 +120,8 @@ The application handles three SCIM webhook events:
 
 - [Scalekit Documentation](https://docs.scalekit.com)
 - [SCIM Quickstart Guide](https://docs.scalekit.com/directory/scim/quickstart/)
-- [Admin Portal Guide](https://docs.scalekit.com/directory/guides/admin-portal/)
-- [Webhook Events Reference](https://docs.scalekit.com/reference/webhooks/directory-events/)
+- [Admin Portal Guide](https://docs.scalekit.com/authenticate/sso/admin-portal/)
+- [Webhook Events Reference](https://docs.scalekit.com/directory/reference/directory-events/)
 - [Python SDK Repository](https://github.com/scalekit-inc/scalekit-sdk-python)
 
 ## Troubleshooting
